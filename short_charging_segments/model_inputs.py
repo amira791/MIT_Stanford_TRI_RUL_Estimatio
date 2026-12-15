@@ -36,6 +36,9 @@ BIN_WIDTH, N_BINS = 50, 50        # RUL bins: 0-50, 50-100, ..., 2450+
 ANOMALY_AH = 0.025                # drop cycles whose total charge deviates > 25 mAh from neighbours
 ANOMALY_HALF_WIN = 10             # neighbours = +-10 cycles
 EVAL_STARTS = [0.10, 0.30, 0.50, 0.70]   # Ah, fixed window starts used in evaluation (option B)
+HISTORY = "recent"                # "recent": cycles t-45..t | "full": K cycles evenly spaced from REF_CYCLE to t
+REF_CYCLE = 10                    # first cycle of a "full" history (early-life reference, like Severson's cycle 10)
+DELTA = False                     # add a 4th channel: V minus V of the first cycle of the sequence
 LOW_MEMORY = False                # True: store I and T as float16 (~0.9 GB instead of ~1.4 GB for all cells)
 
 
@@ -98,7 +101,11 @@ class RULDataset(_Base):
 
     def _history(self, cid, t):
         cyc = []
-        for c in range(t - SPACING * (K - 1), t + 1, SPACING):
+        if HISTORY == "full":
+            targets = np.unique(np.round(np.linspace(REF_CYCLE, t, K)).astype(int))
+        else:
+            targets = range(t - SPACING * (K - 1), t + 1, SPACING)
+        for c in targets:
             g = self.store.nearest_good(cid, c)
             if g is None:
                 return None
@@ -136,6 +143,8 @@ class RULDataset(_Base):
             # A BMS only knows "this is the end of the charge", so the position input is set to 0.
             start = 0.0
         x = x.astype(np.float32)
+        if DELTA:                                   # change of the voltage curve since the first cycle
+            x = np.concatenate([x, x[:, :1] - x[:1, :1]], axis=1)
         if self.norm is not None:
             x = (x - self.norm["mean"][None, :, None]) / self.norm["std"][None, :, None]
         s = np.array([t / 1000.0, start / 1.1], np.float32)
