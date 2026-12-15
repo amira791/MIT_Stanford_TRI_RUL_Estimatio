@@ -23,7 +23,12 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-import dataset as D
+import importlib.util
+
+DATASET_PY = r"X:\129963\Desktop\DR2\3 Contributions\MIT_Stanford_TRI_RUL_Estimatio\short_charging_segments\model_inputs.py"
+spec = importlib.util.spec_from_file_location("dataset", DATASET_PY)
+D = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(D)
 
 ALPHA = 0.10            # target: lower bound holds for 90% of samples
 
