@@ -36,16 +36,18 @@ BIN_WIDTH, N_BINS = 50, 50        # RUL bins: 0-50, 50-100, ..., 2450+
 ANOMALY_AH = 0.025                # drop cycles whose total charge deviates > 25 mAh from neighbours
 ANOMALY_HALF_WIN = 10             # neighbours = +-10 cycles
 EVAL_STARTS = [0.10, 0.30, 0.50, 0.70]   # Ah, fixed window starts used in evaluation (option B)
+LOW_MEMORY = False                # True: store I and T as float16 (~0.9 GB instead of ~1.4 GB for all cells)
 
 
 # ------------------------------------------------------------------ cell cache
 class CellStore:
     """Loads every cell's charge curves once and flags anomalous cycles.
     V is kept in float32 (aging changes are mV-level; float16 steps are ~2 mV at 3.4 V);
-    I and T in float16 to save memory (~0.9 GB in total for all cells)."""
+    I and T in float16 only if LOW_MEMORY (float16 adds small quantization steps visible in the check plots)."""
 
     def __init__(self, cell_ids, data=DATA, verbose=True):
         self.cells = {}
+        small = np.float16 if LOW_MEMORY else np.float32
         n_bad_total, n_total = 0, 0
         for cid in cell_ids:
             z = np.load(os.path.join(data, "curves", f"cell_{cid:03d}.npz"))
@@ -64,7 +66,7 @@ class CellStore:
                 cycles=cycles, row={c: j for j, c in enumerate(cycles)},
                 good=set(cycles[good].tolist()),
                 q_axis=Q[0].astype(np.float32),          # the axis is the same for every cycle of a cell
-                V=V.astype(np.float32), I=I.astype(np.float16), T=T.astype(np.float16),
+                V=V.astype(np.float32), I=I.astype(small), T=T.astype(small),
                 q_lo=q_lo, q_hi=q_hi)
         if verbose:
             print(f"Loaded {len(cell_ids)} cells | anomalous cycles filtered: {n_bad_total} of {n_total} "
@@ -129,9 +131,10 @@ class RULDataset(_Base):
                 start = float(np.clip(self.eval_start if self.eval_start is not None else 0.3, lo, max(lo, hi)))
             x = np.stack([self._window(cell, j, start, WINDOW_AH) for j in rows])
         else:                                                       # A_end: last WINDOW_A_AH of each charge
-            start = float("nan")
             x = np.stack([self._window(cell, j, cell["q_hi"][j] - WINDOW_A_AH, WINDOW_A_AH) for j in rows])
-            start = float(np.mean([cell["q_hi"][j] - WINDOW_A_AH for j in rows]))
+            # NOT the absolute position: q_hi is the total charged capacity, i.e. the state of health itself.
+            # A BMS only knows "this is the end of the charge", so the position input is set to 0.
+            start = 0.0
         x = x.astype(np.float32)
         if self.norm is not None:
             x = (x - self.norm["mean"][None, :, None]) / self.norm["std"][None, :, None]
