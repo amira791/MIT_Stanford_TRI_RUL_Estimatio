@@ -25,10 +25,13 @@ from torch.utils.data import DataLoader
 
 import importlib.util
 
-DATASET_PY = r"X:\129963\Desktop\DR2\3 Contributions\MIT_Stanford_TRI_RUL_Estimatio\short_charging_segments\model_inputs.py"
-spec = importlib.util.spec_from_file_location("dataset", DATASET_PY)
-D = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(D)
+# full path of dataset.py (change it if you move the file)
+DATASET_PY = r"X:\129963\Desktop\DR2\3 Contributions\MIT_Stanford_TRI_RUL_Estimatio\model_rul\model_inputs.py"
+if not os.path.exists(DATASET_PY):                       # fallback: dataset.py next to this script
+    DATASET_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dataset.py")
+_spec = importlib.util.spec_from_file_location("dataset", DATASET_PY)
+D = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(D)
 
 ALPHA = 0.10            # target: lower bound holds for 90% of samples
 
@@ -130,13 +133,18 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--drop_censored", action="store_true", help="ablation: remove censored cells from training")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--history", default="recent", choices=["recent", "full"],
+                    help="recent: cycles t-45..t | full: 10 cycles evenly spaced from cycle 10 to t")
+    ap.add_argument("--delta", action="store_true", help="add channel: V minus V of the first cycle in the sequence")
     ap.add_argument("--data", default=D.DATA)
     a = ap.parse_args()
+    D.HISTORY, D.DELTA = a.history, a.delta
 
     torch.manual_seed(a.seed)
     np.random.seed(a.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    run = f"fold{a.fold}_{a.mode}" + ("_dropcens" if a.drop_censored else "") + f"_seed{a.seed}"
+    run = (f"fold{a.fold}_{a.mode}" + ("" if a.history == "recent" else "_full") + ("_delta" if a.delta else "")
+           + ("_dropcens" if a.drop_censored else "") + f"_seed{a.seed}")
     out_dir = os.path.join(a.data, "results", run)
     os.makedirs(out_dir, exist_ok=True)
     print(f"Run {run} on {device}")
@@ -173,7 +181,8 @@ def main():
     cal_loaders = {e: DataLoader(d, batch_size=512) for e, d in cal_dss.items()}
     test_loaders = {e: DataLoader(d, batch_size=512) for e, d in test_dss.items()}
 
-    model = CNNGRU().to(device)
+    n_ch = fit_ds.get_numpy(0)[0].shape[1]
+    model = CNNGRU(n_ch=n_ch).to(device)
     print(f"parameters: {sum(p.numel() for p in model.parameters()):,}")
     opt = torch.optim.Adam(model.parameters(), lr=a.lr, weight_decay=1e-4)
     best, best_state, bad = np.inf, None, 0
